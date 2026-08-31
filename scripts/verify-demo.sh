@@ -48,7 +48,8 @@ request() {
 assert_status() {
 	name=$1
 	status=$2
-	grep -Eq "^HTTP/[^ ]+ ${status}( |\r?$)" "$temp_dir/$name.headers" ||
+	tr -d '\r' < "$temp_dir/$name.headers" |
+		grep -Eq "^HTTP/[^ ]+ ${status}( |$)" ||
 		fail "Expected HTTP $status for $name" "$name"
 }
 
@@ -56,7 +57,8 @@ assert_header() {
 	name=$1
 	header=$2
 	value=$3
-	grep -Eiq "^${header}: ${value}\r?$" "$temp_dir/$name.headers" ||
+	tr -d '\r' < "$temp_dir/$name.headers" |
+		grep -Fxiq "$header: $value" ||
 		fail "Expected $header: $value for $name" "$name"
 }
 
