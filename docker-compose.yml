@@ -1,0 +1,66 @@
+services:
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address :9001
+    environment:
+      MINIO_ROOT_USER: objectedge
+      MINIO_ROOT_PASSWORD: objectedge-secret
+    ports:
+      - '9000:9000'
+      - '9001:9001'
+  minio-init:
+    image: minio/mc:latest
+    depends_on: [minio]
+    volumes:
+      - ./demo:/seed:ro
+    entrypoint: >
+      /bin/sh -c "until mc alias set local http://minio:9000 objectedge objectedge-secret; do sleep 1; done; mc mb --ignore-existing local/assets; mc cp /seed/hello.txt local/assets/hello.txt;"
+  edge-vancouver:
+    build: .
+    depends_on: [minio-init]
+    environment: &edge-env
+      PORT: 8080
+      POP_NAME: vancouver
+      CACHE_DIR: .cache/vancouver
+      DEFAULT_TTL_SECONDS: 60
+      S3_BUCKET: assets
+      S3_REGION: us-east-1
+      S3_ENDPOINT: http://minio:9000
+      S3_FORCE_PATH_STYLE: 'true'
+      AWS_ACCESS_KEY_ID: objectedge
+      AWS_SECRET_ACCESS_KEY: objectedge-secret
+    volumes:
+      - edge-vancouver-cache:/app/.cache
+    command: ["node", "--experimental-strip-types", "src/edge.ts"]
+  edge-toronto:
+    build: .
+    depends_on: [minio-init]
+    environment:
+      <<: *edge-env
+      POP_NAME: toronto
+      CACHE_DIR: .cache/toronto
+    volumes:
+      - edge-toronto-cache:/app/.cache
+  edge-frankfurt:
+    build: .
+    depends_on: [minio-init]
+    environment:
+      <<: *edge-env
+      POP_NAME: frankfurt
+      CACHE_DIR: .cache/frankfurt
+    volumes:
+      - edge-frankfurt-cache:/app/.cache
+  router:
+    build: .
+    depends_on: [edge-vancouver, edge-toronto, edge-frankfurt]
+    environment:
+      ROUTER_PORT: 7070
+      DEFAULT_POP: vancouver
+      EDGE_NODES: vancouver=http://edge-vancouver:8080,toronto=http://edge-toronto:8080,frankfurt=http://edge-frankfurt:8080
+    ports:
+      - '7070:7070'
+    command: ["node", "--experimental-strip-types", "src/router.ts"]
+volumes:
+  edge-vancouver-cache:
+  edge-toronto-cache:
+  edge-frankfurt-cache:

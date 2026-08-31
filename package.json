@@ -1,0 +1,20 @@
+{
+  "name": "object-edge",
+  "version": "0.1.0",
+  "description": "An educational open-source CDN built on S3-compatible object storage",
+  "type": "module",
+  "scripts": {
+    "dev:edge": "node --experimental-strip-types src/edge.ts",
+    "dev:router": "node --experimental-strip-types src/router.ts",
+    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@types/node": "^22.17.2",
+    "typescript": "^5.9.2"
+  },
+  "license": "MIT"
+}
