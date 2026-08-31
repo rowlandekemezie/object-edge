@@ -69,7 +69,7 @@ assert_body() {
 }
 
 wait_for_seed() {
-	container_id=$(docker compose ps --quiet minio-init)
+	container_id=$(docker compose ps --all --quiet minio-init)
 	[ -n "$container_id" ] || fail 'The MinIO seed container was not created'
 
 	for _attempt in $(seq 1 60); do
