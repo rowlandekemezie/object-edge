@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { pipeline } from 'node:stream/promises'
 import type { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import type { CacheLookup, CacheMetadata } from '../types.ts'
 
 export class DiskCache {
@@ -13,8 +13,8 @@ export class DiskCache {
 		this.rootDir = rootDir
 	}
 
-	public async lookup(originKey: string): Promise<CacheLookup> {
-		const cacheKey = hashKey(originKey)
+	public async lookup(cacheIdentity: string): Promise<CacheLookup> {
+		const cacheKey = hashKey(cacheIdentity)
 		const metadataPath = this.metadataPath(cacheKey)
 		const bodyPath = this.bodyPath(cacheKey)
 
@@ -22,12 +22,8 @@ export class DiskCache {
 			const metadata = JSON.parse(await readFile(metadataPath, 'utf8')) as CacheMetadata
 			await stat(bodyPath)
 
-			const now = Date.now()
-			metadata.lastAccessedAt = now
-			void this.writeMetadata(metadata)
-
 			return {
-				state: metadata.expiresAt > now ? 'fresh' : 'stale',
+				state: metadata.expiresAt > Date.now() ? 'fresh' : 'stale',
 				metadata,
 				bodyPath
 			}
@@ -37,11 +33,12 @@ export class DiskCache {
 	}
 
 	public async put(
+		cacheIdentity: string,
 		originKey: string,
 		body: Readable,
-		metadata: Omit<CacheMetadata, 'cacheKey' | 'originKey' | 'createdAt' | 'lastAccessedAt'>
+		metadata: Omit<CacheMetadata, 'cacheKey' | 'originKey' | 'createdAt'>
 	): Promise<CacheMetadata> {
-		const cacheKey = hashKey(originKey)
+		const cacheKey = hashKey(cacheIdentity)
 		const bodyPath = this.bodyPath(cacheKey)
 		const tempPath = `${bodyPath}.${process.pid}.${Date.now()}.tmp`
 		const now = Date.now()
@@ -54,8 +51,7 @@ export class DiskCache {
 			...metadata,
 			cacheKey,
 			originKey,
-			createdAt: now,
-			lastAccessedAt: now
+			createdAt: now
 		}
 
 		await this.writeMetadata(fullMetadata)
@@ -65,14 +61,13 @@ export class DiskCache {
 	public async refresh(metadata: CacheMetadata, expiresAt: number): Promise<CacheMetadata> {
 		const refreshed = {
 			...metadata,
-			expiresAt,
-			lastAccessedAt: Date.now()
+			expiresAt
 		}
 		await this.writeMetadata(refreshed)
 		return refreshed
 	}
 
-	public createBodyStream(bodyPath: string, range?: { start: number; end: number }) {
+	public createBodyStream(bodyPath: string, range?: { start: number; end: number }): Readable {
 		return createReadStream(bodyPath, range)
 	}
 
