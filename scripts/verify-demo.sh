@@ -10,8 +10,25 @@ cleanup() {
 	rm -rf "$temp_dir"
 }
 
+print_response() {
+	name=$1
+	if [ -f "$temp_dir/$name.headers" ]; then
+		echo "--- $name headers ---" >&2
+		cat "$temp_dir/$name.headers" >&2
+	fi
+	if [ -f "$temp_dir/$name.body" ]; then
+		echo "--- $name body ---" >&2
+		cat "$temp_dir/$name.body" >&2
+		echo >&2
+	fi
+}
+
 fail() {
 	echo "$1" >&2
+	response_name=${2:-}
+	if [ -n "$response_name" ]; then
+		print_response "$response_name"
+	fi
 	docker compose logs >&2 || true
 	exit 1
 }
@@ -28,12 +45,25 @@ request() {
 		"$base_url"
 }
 
+assert_status() {
+	name=$1
+	status=$2
+	grep -Eq "^HTTP/[^ ]+ ${status}( |\r?$)" "$temp_dir/$name.headers" ||
+		fail "Expected HTTP $status for $name" "$name"
+}
+
 assert_header() {
 	name=$1
 	header=$2
 	value=$3
 	grep -Eiq "^${header}: ${value}\r?$" "$temp_dir/$name.headers" ||
-		fail "Expected $header: $value for $name"
+		fail "Expected $header: $value for $name" "$name"
+}
+
+assert_body() {
+	name=$1
+	grep -Fxq 'hello from object-edge' "$temp_dir/$name.body" ||
+		fail "The response body was incorrect for $name" "$name"
 }
 
 wait_for_seed() {
@@ -69,16 +99,27 @@ wait_for_router() {
 	fail 'The router and Vancouver edge did not become ready'
 }
 
+clear_edge_caches() {
+	docker compose exec --no-TTY edge-vancouver sh -c 'rm -rf /app/.cache/*'
+	docker compose exec --no-TTY edge-toronto sh -c 'rm -rf /app/.cache/*'
+}
+
 trap cleanup EXIT INT TERM
 docker compose down --volumes --remove-orphans >/dev/null 2>&1 || true
 
 docker compose up --detach --build
 wait_for_seed
 wait_for_router
+clear_edge_caches
 
 request vancouver vancouver-first
 request vancouver vancouver-second
 request toronto toronto-first
+
+for response_name in vancouver-first vancouver-second toronto-first; do
+	assert_status "$response_name" 200
+	assert_body "$response_name"
+done
 
 assert_header vancouver-first x-cache MISS
 assert_header vancouver-first x-edge-pop vancouver
@@ -88,12 +129,5 @@ assert_header vancouver-second x-edge-pop vancouver
 assert_header toronto-first x-cache MISS
 assert_header toronto-first x-edge-pop toronto
 assert_header toronto-first x-router-pop toronto
-
-grep -Fxq 'hello from object-edge' "$temp_dir/vancouver-first.body" ||
-	fail 'The first Vancouver response body was incorrect'
-grep -Fxq 'hello from object-edge' "$temp_dir/vancouver-second.body" ||
-	fail 'The second Vancouver response body was incorrect'
-grep -Fxq 'hello from object-edge' "$temp_dir/toronto-first.body" ||
-	fail 'The Toronto response body was incorrect'
 
 echo 'Docker Compose demo verified: Vancouver MISS -> HIT, Toronto MISS'
