@@ -15,4 +15,4 @@ jobs:
       - run: npm install
       - run: npm run typecheck
       - run: npm test
-      - run: docker build -t object-edge .
+      - run: npm run test:demo

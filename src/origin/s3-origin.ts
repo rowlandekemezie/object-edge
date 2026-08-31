@@ -19,21 +19,29 @@ type AwsCredentials = {
 }
 
 export class S3Origin implements Origin {
+	public readonly cacheNamespace: string
 	private readonly options: S3OriginOptions
 
 	public constructor(options: S3OriginOptions) {
 		this.options = options
+		this.cacheNamespace = buildOriginNamespace(options)
 	}
 
 	public async getObject(request: OriginRequest): Promise<OriginResponse> {
 		const url = buildObjectUrl(this.options, request.key)
 		const headers = new Headers()
 
-		if (request.ifNoneMatch) headers.set('if-none-match', request.ifNoneMatch)
-		if (request.range) headers.set('range', request.range)
+		if (request.ifNoneMatch) {
+			headers.set('if-none-match', request.ifNoneMatch)
+		}
+		if (request.range) {
+			headers.set('range', request.range)
+		}
 
 		const credentials = getCredentials(this.options)
-		if (credentials) signRequest(url, headers, this.options.region, credentials)
+		if (credentials) {
+			signRequest(url, headers, this.options.region, credentials)
+		}
 
 		const response = await fetch(url, {
 			method: 'GET',
@@ -66,6 +74,14 @@ export function buildObjectUrl(options: S3OriginOptions, key: string): URL {
 	const prefix = url.pathname.replace(/\/$/, '')
 	url.pathname = `${prefix}/${encodedKey}`
 	return url
+}
+
+export function buildOriginNamespace(options: S3OriginOptions): string {
+	const url = buildObjectUrl(options, '')
+	url.pathname = url.pathname.replace(/\/+$/, '')
+	url.search = ''
+	url.hash = ''
+	return url.toString().replace(/\/$/, '')
 }
 
 export function signRequest(
@@ -128,7 +144,9 @@ export function signRequest(
 function getCredentials(options: S3OriginOptions): AwsCredentials | undefined {
 	const accessKeyId = options.accessKeyId ?? process.env.AWS_ACCESS_KEY_ID
 	const secretAccessKey = options.secretAccessKey ?? process.env.AWS_SECRET_ACCESS_KEY
-	if (!accessKeyId || !secretAccessKey) return undefined
+	if (!accessKeyId || !secretAccessKey) {
+		return undefined
+	}
 
 	return {
 		accessKeyId,

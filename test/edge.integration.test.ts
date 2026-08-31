@@ -10,6 +10,7 @@ import { createEdgeServer } from '../src/edge.ts'
 import type { Origin, OriginRequest, OriginResponse } from '../src/types.ts'
 
 const tempDirs: Array<string> = []
+
 afterEach(async () => {
 	await Promise.all(tempDirs.splice(0).map((path) => rm(path, { recursive: true, force: true })))
 })
@@ -18,6 +19,7 @@ describe('edge server', () => {
 	it('serves a miss, then a hit, then a byte range from the cached object', async () => {
 		const origin = new FakeOrigin('hello world')
 		const fixture = await createFixture(origin)
+
 		const first = await fetch(`${fixture.baseUrl}/hello.txt`)
 		assert.equal(await first.text(), 'hello world')
 		assert.equal(first.headers.get('x-cache'), 'MISS')
@@ -42,7 +44,9 @@ describe('edge server', () => {
 		const originalNow = Date.now
 		let now = 1_000
 		Date.now = () => now
-		const origin = new FakeOrigin('still current', 0, 'public, max-age=1')
+		const origin = new FakeOrigin('still current', {
+			cacheControl: 'public, max-age=1'
+		})
 		const fixture = await createFixture(origin)
 
 		try {
@@ -63,19 +67,52 @@ describe('edge server', () => {
 	})
 
 	it('collapses concurrent cold requests into one origin read', async () => {
-		const origin = new FakeOrigin('shared response', 50)
+		const origin = new FakeOrigin('shared response', { delayMs: 50 })
 		const fixture = await createFixture(origin)
 		const responses = await Promise.all(
 			Array.from({ length: 12 }, () => fetch(`${fixture.baseUrl}/asset.bin`))
 		)
 		const bodies = await Promise.all(responses.map((response) => response.text()))
+
 		assert.deepEqual(new Set(bodies), new Set(['shared response']))
 		assert.equal(origin.readCount, 1)
 		await fixture.close()
 	})
+
+	it('does not reuse cached bytes after the configured origin changes', async () => {
+		const cacheDir = await createCacheDir()
+		const s3Origin = new FakeOrigin('from S3', {
+			cacheNamespace: 'https://assets.s3.us-west-2.amazonaws.com'
+		})
+		const s3Fixture = await createFixture(s3Origin, cacheDir)
+
+		const s3Response = await fetch(`${s3Fixture.baseUrl}/shared-key.txt`)
+		assert.equal(await s3Response.text(), 'from S3')
+		assert.equal(s3Response.headers.get('x-cache'), 'MISS')
+		await s3Fixture.close()
+
+		const r2Origin = new FakeOrigin('from R2', {
+			cacheNamespace:
+				'https://assets.0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com'
+		})
+		const r2Fixture = await createFixture(r2Origin, cacheDir)
+
+		const r2Response = await fetch(`${r2Fixture.baseUrl}/shared-key.txt`)
+		assert.equal(await r2Response.text(), 'from R2')
+		assert.equal(r2Response.headers.get('x-cache'), 'MISS')
+		assert.equal(r2Origin.readCount, 1)
+		await r2Fixture.close()
+	})
 })
 
+type FakeOriginOptions = {
+	cacheNamespace?: string
+	delayMs?: number
+	cacheControl?: string
+}
+
 class FakeOrigin implements Origin {
+	public readonly cacheNamespace: string
 	public readCount = 0
 	public conditionalReadCount = 0
 
@@ -83,14 +120,11 @@ class FakeOrigin implements Origin {
 	private readonly delayMs: number
 	private readonly cacheControl: string
 
-	public constructor(
-		content: string,
-		delayMs = 0,
-		cacheControl = 'public, max-age=60'
-	) {
+	public constructor(content: string, options: FakeOriginOptions = {}) {
 		this.content = content
-		this.delayMs = delayMs
-		this.cacheControl = cacheControl
+		this.cacheNamespace = options.cacheNamespace ?? 'fake://default'
+		this.delayMs = options.delayMs ?? 0
+		this.cacheControl = options.cacheControl ?? 'public, max-age=60'
 	}
 
 	public async getObject(request: OriginRequest): Promise<OriginResponse> {
@@ -118,13 +152,18 @@ class FakeOrigin implements Origin {
 	}
 }
 
-async function createFixture(origin: Origin): Promise<{
-	baseUrl: string
-	close: () => Promise<void>
-}> {
+async function createCacheDir(): Promise<string> {
 	const cacheDir = await mkdtemp(join(tmpdir(), 'object-edge-'))
 	tempDirs.push(cacheDir)
-	const cache = new DiskCache(cacheDir)
+	return cacheDir
+}
+
+async function createFixture(
+	origin: Origin,
+	cacheDir = ''
+): Promise<{ baseUrl: string; close: () => Promise<void> }> {
+	const resolvedCacheDir = cacheDir || (await createCacheDir())
+	const cache = new DiskCache(resolvedCacheDir)
 	const service = new CacheService(cache, origin, {
 		defaultTtlSeconds: 60,
 		popName: 'test-pop'
@@ -140,8 +179,9 @@ async function createFixture(origin: Origin): Promise<{
 	return {
 		baseUrl: `http://127.0.0.1:${address.port}`,
 		close: () =>
-			new Promise<void>((resolve, reject) =>
+			new Promise<void>((resolve, reject) => {
 				server.close((error) => (error ? reject(error) : resolve()))
-			)
+				server.closeAllConnections()
+			})
 	}
 }

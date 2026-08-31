@@ -13,6 +13,7 @@ export type OriginResponse = {
 }
 
 export interface Origin {
+	readonly cacheNamespace: string
 	getObject(request: OriginRequest): Promise<OriginResponse>
 }
 
@@ -25,7 +26,6 @@ export type CacheMetadata = {
 	contentLength?: number
 	createdAt: number
 	expiresAt: number
-	lastAccessedAt: number
 }
 
 export type CacheLookup = {
